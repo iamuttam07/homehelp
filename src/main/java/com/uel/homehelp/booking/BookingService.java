@@ -12,6 +12,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -34,7 +35,8 @@ import com.uel.homehelp.user.Role;
 
 /**
  * Creating bookings and moving them through their life (see {@link BookingStatus}).
- * Every change locks the booking row and is written to its history.
+ * Every change locks the booking row, is written to its history, and is published as a
+ * {@link BookingChangedEvent}.
  *
  * <p>People who aren't on a booking get 404, so booking ids can't be probed.
  */
@@ -57,11 +59,15 @@ class BookingService {
 
 	private final BusyTimes busyTimes;
 
+	private final PaymentService payments;
+
+	private final ApplicationEventPublisher publisher;
+
 	private final Clock clock;
 
 	BookingService(BookingRepository bookings, BookingEventRepository events, SlotHoldStore holds,
 			HomeServiceRepository services, AddressLookup addresses, ProviderSchedules schedules, BusyTimes busyTimes,
-			Clock clock) {
+			PaymentService payments, ApplicationEventPublisher publisher, Clock clock) {
 		this.bookings = bookings;
 		this.events = events;
 		this.holds = holds;
@@ -69,6 +75,8 @@ class BookingService {
 		this.addresses = addresses;
 		this.schedules = schedules;
 		this.busyTimes = busyTimes;
+		this.payments = payments;
+		this.publisher = publisher;
 		this.clock = clock;
 	}
 
@@ -98,6 +106,7 @@ class BookingService {
 
 		Booking booking = save(new Booking(customerId, hold.providerId(), service, address, hold.start(),
 				Strings.trimToNull(request.notes())));
+		this.payments.charge(booking);
 		record(booking, BookingEventType.CREATED, null, customerId, Role.CUSTOMER, null);
 		afterCommit(() -> this.holds.release(hold));
 		return booking;
@@ -123,6 +132,13 @@ class BookingService {
 		PageRequest request = PageRequest.of(page, size, BY_START);
 		return (status != null) ? this.bookings.findByProviderIdAndStatus(providerId, status, request)
 				: this.bookings.findByProviderId(providerId, request);
+	}
+
+	/** Every booking, for admins. */
+	@Transactional(readOnly = true)
+	Page<Booking> listAll(BookingStatus status, int page, int size) {
+		PageRequest request = PageRequest.of(page, size, BY_START);
+		return (status != null) ? this.bookings.findByStatus(status, request) : this.bookings.findAll(request);
 	}
 
 	// --- provider actions ---
@@ -224,7 +240,7 @@ class BookingService {
 				String details = "Moved from %s to %s%s".formatted(oldStart, newStart,
 						provider.providerId().equals(currentProvider) ? "" : " with another provider");
 				record(booking, BookingEventType.RESCHEDULED, BookingStatus.CONFIRMED, customerId, Role.CUSTOMER,
-						details);
+						details, currentProvider);
 				return booking;
 			}
 		}
@@ -245,6 +261,7 @@ class BookingService {
 	private Booking cancel(Booking booking, UUID actorId, Role role, String reason) {
 		BookingStatus from = booking.getStatus();
 		booking.cancel(actorId, role, reason, this.clock.instant());
+		this.payments.refundCancelled(booking);
 		String details = Boolean.TRUE.equals(booking.getLateCancellation()) ? "Late cancellation" : null;
 		record(booking, BookingEventType.CANCELLED, from, actorId, role, details);
 		return booking;
@@ -269,9 +286,17 @@ class BookingService {
 
 	private void record(Booking booking, BookingEventType type, BookingStatus from, UUID actorId, Role role,
 			String details) {
+		record(booking, type, from, actorId, role, details, booking.getProviderId());
+	}
+
+	private void record(Booking booking, BookingEventType type, BookingStatus from, UUID actorId, Role role,
+			String details, UUID previousProviderId) {
 		this.bookings.flush();
 		this.events.save(new BookingEvent(booking.getId(), type, from, booking.getStatus(), actorId, role, details,
 				this.clock.instant()));
+		this.publisher.publishEvent(new BookingChangedEvent(booking.getId(), type, booking.getCustomerId(),
+				booking.getProviderId(), previousProviderId, role, booking.getServiceName(), booking.getStartAt(),
+				booking.getCancellationReason()));
 	}
 
 	private static void afterCommit(Runnable action) {

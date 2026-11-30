@@ -6,6 +6,7 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -36,15 +37,19 @@ class ProviderReviewService {
 
 	private final ProviderOnboardingService onboarding;
 
+	private final ApplicationEventPublisher publisher;
+
 	private final Clock clock;
 
 	ProviderReviewService(ProviderProfileRepository profiles, UserRepository users, ProviderSkillsService skills,
-			ProviderAvailabilityService availability, ProviderOnboardingService onboarding, Clock clock) {
+			ProviderAvailabilityService availability, ProviderOnboardingService onboarding,
+			ApplicationEventPublisher publisher, Clock clock) {
 		this.profiles = profiles;
 		this.users = users;
 		this.skills = skills;
 		this.availability = availability;
 		this.onboarding = onboarding;
+		this.publisher = publisher;
 		this.clock = clock;
 	}
 
@@ -66,14 +71,18 @@ class ProviderReviewService {
 	ProviderDetail approve(UUID adminId, UUID providerId) {
 		ProviderProfile profile = lockedProfile(providerId);
 		profile.approve(adminId, this.clock.instant());
-		return detail(this.profiles.saveAndFlush(profile));
+		ProviderDetail detail = detail(this.profiles.saveAndFlush(profile));
+		this.publisher.publishEvent(new ProviderReviewedEvent(providerId, true, null));
+		return detail;
 	}
 
 	@Transactional
 	ProviderDetail reject(UUID adminId, UUID providerId, String reason) {
 		ProviderProfile profile = lockedProfile(providerId);
 		profile.reject(adminId, reason.strip(), this.clock.instant());
-		return detail(this.profiles.saveAndFlush(profile));
+		ProviderDetail detail = detail(this.profiles.saveAndFlush(profile));
+		this.publisher.publishEvent(new ProviderReviewedEvent(providerId, false, profile.getRejectionReason()));
+		return detail;
 	}
 
 	private ProviderDetail detail(ProviderProfile profile) {

@@ -1,6 +1,5 @@
 package com.uel.homehelp.provider;
 
-import java.time.DateTimeException;
 import java.time.DayOfWeek;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -12,6 +11,7 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.uel.homehelp.common.TimeZones;
 import com.uel.homehelp.common.web.ResourceNotFoundException;
 import com.uel.homehelp.provider.AvailabilityDtos.AvailabilityRequest;
 import com.uel.homehelp.provider.AvailabilityDtos.AvailabilityResponse;
@@ -72,11 +72,9 @@ class ProviderAvailabilityService {
 	/** Checks every rule and reports all problems at once. Returns the normalized zone id. */
 	private static String validate(AvailabilityRequest request) {
 		List<String> problems = new ArrayList<>();
-		String zone = null;
-		try {
-			zone = ZoneId.of(request.timeZone().strip()).getId();
-		}
-		catch (DateTimeException ex) {
+		// Region ids only: fixed offsets such as +01:00 ignore daylight saving.
+		String zone = TimeZones.parseRegion(request.timeZone()).map(ZoneId::getId).orElse(null);
+		if (zone == null) {
 			problems.add("'%s' is not a known time zone (use an IANA id such as Europe/London).".formatted(request.timeZone()));
 		}
 

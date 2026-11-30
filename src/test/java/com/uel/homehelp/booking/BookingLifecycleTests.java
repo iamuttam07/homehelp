@@ -203,6 +203,22 @@ class BookingLifecycleTests {
 			.andExpect(status().isForbidden());
 	}
 
+	@Test
+	void adminListsAllBookingsByStatus() throws Exception {
+		job(in(Duration.ofDays(2)), "CONFIRMED");
+		job(in(Duration.ofDays(1)), "CONFIRMED");
+		job(in(Duration.ofDays(-1)), "COMPLETED");
+
+		this.api.get(this.admin, "/api/admin/bookings?status=CONFIRMED")
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.totalItems").value(2))
+			.andExpect(jsonPath("$.items[0].start").value(org.hamcrest.Matchers.notNullValue()))
+			.andExpect(jsonPath("$.items[*].status").value(contains("CONFIRMED", "CONFIRMED")));
+		this.api.get(this.admin, "/api/admin/bookings").andExpect(jsonPath("$.totalItems").value(3))
+			.andExpect(jsonPath("$.items[0].status").value("COMPLETED"));
+		this.api.get(this.asha, "/api/admin/bookings").andExpect(status().isForbidden());
+	}
+
 	// --- helpers ---
 
 	private static Instant in(Duration fromNow) {

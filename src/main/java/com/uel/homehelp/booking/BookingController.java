@@ -1,6 +1,7 @@
 package com.uel.homehelp.booking;
 
 import java.net.URI;
+	import java.time.LocalDate;
 import java.util.UUID;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -10,6 +11,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
 
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -25,6 +27,7 @@ import com.uel.homehelp.booking.BookingDtos.BookingResponse;
 import com.uel.homehelp.booking.BookingDtos.CancelRequest;
 import com.uel.homehelp.booking.BookingDtos.CreateBookingRequest;
 import com.uel.homehelp.booking.BookingDtos.RescheduleRequest;
+import com.uel.homehelp.booking.SlotDtos.SlotsResponse;
 import com.uel.homehelp.common.web.PageResponse;
 
 /** Customers' bookings. Every endpoint takes an optional {@code timeZone} for the returned times. */
@@ -37,9 +40,12 @@ class BookingController {
 
 	private final BookingViews views;
 
-	BookingController(BookingService bookings, BookingViews views) {
+	private final SlotService slots;
+
+	BookingController(BookingService bookings, BookingViews views, SlotService slots) {
 		this.bookings = bookings;
 		this.views = views;
+		this.slots = slots;
 	}
 
 	@PostMapping
@@ -79,6 +85,16 @@ class BookingController {
 			@RequestParam(name = "timeZone", defaultValue = SlotService.DEFAULT_TIME_ZONE) @Size(max = 50) String timeZone) {
 		Booking booking = this.bookings.cancelByCustomer(userId, id, (request != null) ? request.reason() : null);
 		return this.views.detail(booking, SlotHoldService.zone(timeZone));
+	}
+
+	@GetMapping("/{id}/slots")
+	@Operation(summary = "Times my booking could move to",
+			description = "Like GET /api/slots, but for this booking's service, duration, and location, with its own "
+					+ "current time counted as free. Only for CONFIRMED bookings.")
+	SlotsResponse slots(@CurrentUserId UUID userId, @PathVariable UUID id,
+			@RequestParam("date") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+			@RequestParam(name = "timeZone", defaultValue = SlotService.DEFAULT_TIME_ZONE) @Size(max = 50) String timeZone) {
+		return this.slots.findForBooking(userId, id, date, timeZone);
 	}
 
 	@PostMapping("/{id}/reschedule")

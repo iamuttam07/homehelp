@@ -1,10 +1,10 @@
 package com.uel.homehelp.provider;
 
 import java.time.ZoneId;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Component;
@@ -25,7 +25,8 @@ public class ProviderSchedules {
 
 	/**
 	 * Providers who are APPROVED, offer the service, cover the location with their
-	 * service area, and have at least one availability window.
+	 * service area, and have at least one availability window, <strong>nearest
+	 * first</strong>. Callers that pick one provider take the first free one.
 	 */
 	@Transactional(readOnly = true)
 	public List<ProviderWeek> findEligible(UUID serviceId, double latitude, double longitude) {
@@ -38,11 +39,13 @@ public class ProviderSchedules {
 			.stream()
 			.collect(Collectors.groupingBy(AvailabilityWindow::getProviderId, Collectors.mapping(
 					(w) -> new WeeklyWindow(w.getDayOfWeek(), w.getStartTime(), w.getEndTime()), Collectors.toList())));
-		return this.profiles.findAllById(ids)
+		Map<UUID, ProviderProfile> profilesById = this.profiles.findAllById(ids)
 			.stream()
-			.filter((p) -> windowsByProvider.containsKey(p.getUserId()))
-			.map((p) -> new ProviderWeek(p.getUserId(), ZoneId.of(p.getTimeZone()), windowsByProvider.get(p.getUserId())))
-			.sorted(Comparator.comparing(ProviderWeek::providerId))
+			.collect(Collectors.toMap(ProviderProfile::getUserId, Function.identity()));
+		// Keep the query's nearest-first order.
+		return ids.stream()
+			.filter(windowsByProvider::containsKey)
+			.map((id) -> new ProviderWeek(id, ZoneId.of(profilesById.get(id).getTimeZone()), windowsByProvider.get(id)))
 			.toList();
 	}
 

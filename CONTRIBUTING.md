@@ -69,6 +69,22 @@ Flyway owns the database schema. Hibernate only validates against it (`ddl-auto=
 
 Significant design decisions are recorded as ADRs in [`docs/adr`](docs/adr). If your change introduces a new technology, pattern, or trade-off, add an ADR in the same PR. See [ADR 0001](docs/adr/0001-record-architecture-decisions.md) for the format.
 
+## Releasing
+
+The maintainer cuts releases from `main`:
+
+1. Make sure CI is green on `main`.
+2. Set the version in `pom.xml` (e.g. `0.2.0`) and add a section to [CHANGELOG.md](CHANGELOG.md).
+3. Commit, then tag and push:
+
+   ```bash
+   git tag -a v0.2.0 -m "HomeHelp 0.2.0"
+   git push origin main v0.2.0
+   ```
+
+4. Create a GitHub release from the tag, using the changelog section as the notes. Optionally attach the jar from `./mvnw -B package -DskipTests` (`target/homehelp-<version>.jar`).
+5. Bump `pom.xml` to the next `-SNAPSHOT` version (e.g. `0.3.0-SNAPSHOT`).
+
 ## Reporting bugs and security issues
 
 - **Bugs and feature ideas:** open a GitHub issue using one of the templates.

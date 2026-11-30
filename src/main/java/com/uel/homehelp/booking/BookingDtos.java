@@ -50,6 +50,11 @@ final class BookingDtos {
 	record Cancellation(Instant at, Role byRole, String reason, boolean late) {
 	}
 
+	/** The simulated payment. {@code refundedAmount} is 0 unless the booking was cancelled. */
+	record PaymentSummary(PaymentStatus status, BigDecimal amount, BigDecimal refundedAmount, String currency,
+			String reference, Instant paidAt, Instant refundedAt) {
+	}
+
 	record HistoryEntry(BookingEventType type, BookingStatus from, BookingStatus to, Role byRole, String details,
 			Instant at) {
 	}
@@ -57,7 +62,8 @@ final class BookingDtos {
 	/** A booking. {@code history} is only filled in on the single-booking endpoint. */
 	record BookingResponse(UUID id, BookingStatus status, ServiceSummary service, Money price, OffsetDateTime start,
 			OffsetDateTime end, AddressSummary address, Party customer, Party provider, String notes,
-			int rescheduleCount, Cancellation cancellation, Instant createdAt, List<HistoryEntry> history) {
+			int rescheduleCount, Cancellation cancellation, PaymentSummary payment, Instant createdAt,
+			List<HistoryEntry> history) {
 	}
 
 }

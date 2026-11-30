@@ -24,9 +24,9 @@ interface ProviderProfileRepository extends JpaRepository<ProviderProfile, UUID>
 	Page<ProviderProfile> findByStatus(OnboardingStatus status, Pageable pageable);
 
 	/**
-	 * Approved providers who offer the service and whose service area covers the point.
-	 * The first distance check uses the GIST index with the largest allowed radius; the
-	 * second applies each provider's own radius.
+	 * Approved providers who offer the service and whose service area covers the point,
+	 * nearest first. The first distance check uses the GIST index with the largest
+	 * allowed radius; the second applies each provider's own radius.
 	 */
 	@Query(value = """
 			SELECT p.user_id FROM provider_profiles p
@@ -39,6 +39,9 @@ interface ProviderProfileRepository extends JpaRepository<ProviderProfile, UUID>
 			  AND ST_DWithin(p.base_location,
 			                 CAST(ST_SetSRID(ST_MakePoint(:longitude, :latitude), 4326) AS geography),
 			                 p.service_radius_km * 1000)
+			ORDER BY ST_Distance(p.base_location,
+			                     CAST(ST_SetSRID(ST_MakePoint(:longitude, :latitude), 4326) AS geography)),
+			         p.user_id
 			""", nativeQuery = true)
 	List<UUID> findEligibleProviderIds(@Param("serviceId") UUID serviceId, @Param("latitude") double latitude,
 			@Param("longitude") double longitude, @Param("maxRadiusMetres") double maxRadiusMetres);

@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.UUID;
 
 import com.jayway.jsonpath.JsonPath;
@@ -94,6 +95,37 @@ class BookingRescheduleTests {
 
 		assertThat(BookingTestSupport.londonTimeOf(body, "$.start")).isEqualTo("11:00");
 		assertThat(this.api.slotTimes(this.sam, this.samHome, this.monday)).containsExactly("09:00", "09:30", "10:00");
+	}
+
+	@Test
+	void slotsForTheBookingCountItsOwnTimeAsFreeButNotOthers() throws Exception {
+		String id = this.api.holdAndBook(this.asha, this.ashaHome, this.monday, "09:00");
+		this.api.holdAndBook(this.sam, this.samHome, this.monday, "11:00");
+
+		List<String> starts = JsonPath.read(this.api.get(this.asha,
+				"/api/bookings/" + id + "/slots?date=" + this.monday).andExpect(status().isOk())
+			.andExpect(jsonPath("$.service.slug").value("leak-repair"))
+			.andExpect(jsonPath("$.addressId").doesNotExist())
+			.andReturn().getResponse().getContentAsString(), "$.slots[*].start");
+
+		// 09:00-10:30 includes Asha's own booking; 10:30 and 11:00 overlap Sam's 11:00-12:00.
+		assertThat(starts.stream().map((s) -> java.time.OffsetDateTime.parse(s)
+			.atZoneSameInstant(BookingFixtures.LONDON).toLocalTime().toString()))
+			.containsExactly("09:00", "09:30", "10:00");
+		reschedule(this.asha, id, "10:00").andExpect(status().isOk());
+	}
+
+	@Test
+	void slotsForABookingAreOnlyForItsCustomerWhileConfirmed() throws Exception {
+		String id = this.api.holdAndBook(this.asha, this.ashaHome, this.monday, "09:00");
+		String path = "/api/bookings/" + id + "/slots?date=" + this.monday;
+
+		this.api.get(this.sam, path).andExpect(status().isNotFound());
+		this.api.get(this.ravi, path).andExpect(status().isNotFound());
+		this.api.post(this.asha, "/api/bookings/" + id + "/cancel", null).andExpect(status().isOk());
+		this.api.get(this.asha, path)
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.type").value("urn:homehelp:problem:invalid-booking-transition"));
 	}
 
 	@Test

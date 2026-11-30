@@ -107,6 +107,10 @@ class ProviderReviewApiTests {
 			.andExpect(jsonPath("$.reviewedAt").isNotEmpty());
 
 		providerStatus(this.ravi).andExpect(jsonPath("$.status").value("APPROVED"));
+		this.mockMvc.perform(MockMvcRequestBuilders.get("/api/notifications")
+				.header(HttpHeaders.AUTHORIZATION, this.ravi.bearer()))
+			.andExpect(jsonPath("$.items[0].type").value("PROVIDER_APPROVED"))
+			.andExpect(jsonPath("$.items[0].title").value("Profile approved"));
 		assertThat(this.jdbc.queryForObject("SELECT reviewed_by FROM provider_profiles WHERE user_id = ?", UUID.class,
 				this.ravi.user().getId())).isEqualTo(this.admin.user().getId());
 	}
@@ -123,6 +127,10 @@ class ProviderReviewApiTests {
 			.andExpect(jsonPath("$.status").value("REJECTED"))
 			.andExpect(jsonPath("$.rejectionReason").value("Please add a bio and your Gas Safe number."))
 			.andExpect(jsonPath("$.canSubmit").value(true));
+		this.mockMvc.perform(MockMvcRequestBuilders.get("/api/notifications")
+				.header(HttpHeaders.AUTHORIZATION, this.ravi.bearer()))
+			.andExpect(jsonPath("$.items[0].type").value("PROVIDER_REJECTED"))
+			.andExpect(jsonPath("$.items[0].body").value("Your profile wasn't approved yet. Reason: Please add a bio and your Gas Safe number."));
 	}
 
 	@Test

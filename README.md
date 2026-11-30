@@ -4,9 +4,9 @@
 
 The API for **HomeHelp**, an open-source, learning-focused home services marketplace. Customers book services such as cleaning, plumbing, or salon-at-home, and verified professionals accept and complete the jobs.
 
-> **Status:** early development. Not production-ready.
+> **Status:** v0.1.0, feature-complete for learning purposes. Not production-ready.
 > HomeHelp is an independent educational project. It is not affiliated with any commercial service marketplace.
-> The web frontend lives in a separate repository (coming later).
+> The web frontend lives in a separate repository; see the [frontend API guide](docs/frontend-api-guide.md).
 
 ## Tech stack
 
@@ -14,12 +14,17 @@ The API for **HomeHelp**, an open-source, learning-focused home services marketp
 - PostgreSQL + PostGIS, Redis
 - Docker Compose for local infrastructure
 
-## Planned features
+## Features
 
-- Customer booking flow (browse, choose a slot, book, track)
-- Provider matching and dispatch (geo-based)
-- Payments and payouts (test mode only)
-- Ratings, reviews, and notifications
+- **Accounts:** registration, JWT login with rotating refresh tokens, customer / provider / admin roles
+- **Catalog:** categories and services, public browsing with filters and pagination
+- **Provider onboarding:** skills, service area (PostGIS), weekly availability, admin approval
+- **Booking:** available slots, 10-minute slot holds (Redis), bookings with a status flow, cancellation and rescheduling rules
+- **Matching:** the nearest free provider who offers the service and covers the address
+- **Payments (simulated):** paid on booking, refunds with a late-cancellation fee, provider earnings after commission
+- **Reviews and notifications:** ratings for completed jobs, in-app notifications for booking changes
+
+What was deliberately left out, and why, is in [ADR 0005](docs/adr/0005-simplified-scope-for-v0-1.md).
 
 ## Getting started
 
@@ -38,8 +43,8 @@ docker compose up -d
 | Service | Purpose | Default address |
 |---|---|---|
 | PostgreSQL + PostGIS | Main database | `localhost:5432` |
-| Redis | Slot holds, caching | `localhost:6379` |
-| MailHog | Catches outgoing emails | SMTP `localhost:1025`, UI http://localhost:8025 |
+| Redis | Slot holds | `localhost:6379` |
+| MailHog | Catches outgoing email (not used in v0.1; kept for a later email feature) | SMTP `localhost:1025`, UI http://localhost:8025 |
 
 Stop with `docker compose down` (add `-v` to wipe data).
 
@@ -55,9 +60,46 @@ Check it is running: http://localhost:8080/actuator/health should return `{"stat
 
 Tests don't need `docker compose`: they start their own throwaway PostGIS and Redis containers via Testcontainers.
 
+### Configuration
+
+| Variable | Default | Notes |
+|---|---|---|
+| `JWT_SECRET` | a development-only value | **Set this outside local development.** At least 32 bytes, e.g. `openssl rand -base64 48`. |
+| `JWT_ACCESS_TOKEN_TTL` | `15m` | |
+| `JWT_REFRESH_TOKEN_TTL` | `14d` | |
+| `HOMEHELP_ADMIN_EMAIL` / `HOMEHELP_ADMIN_PASSWORD` | unset | Creates the first admin at startup (see below) |
+| `SLOT_HOLD_TTL` | `10m` | How long a slot hold lasts |
+| `CORS_ALLOWED_ORIGINS` | `http://localhost:5173` | Browser origins allowed to call the API (comma-separated) |
+| `HOMEHELP_DEMO_DATA` | `false` | `true` creates demo accounts and data once (local development only) |
+
+### First admin account
+
+Admins can't self-register. To create the first one, set both variables when starting the API:
+
+```bash
+HOMEHELP_ADMIN_EMAIL=admin@example.com HOMEHELP_ADMIN_PASSWORD='choose-a-long-password' ./mvnw spring-boot:run
+```
+
+It is created only if no account with that email exists, and an existing account is never changed. The password must be at least 12 characters. After the first start the variables can be removed.
+
+### Testing with Postman
+
+[docs/postman](docs/postman) has collections that exercise the API end to end: provider onboarding (Step 15), slot search (Step 16), and holds, bookings, rescheduling, and cancelling (Steps 17-19). Import one into Postman and run it with the Collection Runner. Each run creates its own users, and the ones that approve providers need the API started with the admin variables (see "First admin account").
+
 ### Continuous integration
 
 GitHub Actions (`.github/workflows/ci.yml`) runs `./mvnw verify` on every push to `main` and on every pull request, using Java 21. Test reports are uploaded as an artifact when a run fails.
+
+### Working on the frontend
+
+The web frontend lives in its own repository. See [docs/frontend-api-guide.md](docs/frontend-api-guide.md) for how it should use this API (auth and token refresh, flows, errors, time zones, generating a TypeScript client).
+
+```bash
+HOMEHELP_DEMO_DATA=true ./mvnw spring-boot:run
+```
+
+- **CORS:** the API accepts browser requests from `http://localhost:5173` (Vite). Set `CORS_ALLOWED_ORIGINS` for other origins (comma-separated).
+- **Demo data:** `HOMEHELP_DEMO_DATA=true` creates demo accounts and bookings once, all with the password `demo-password`: `demo.customer@homehelp.dev`, `demo.plumber@homehelp.dev`, `demo.cleaner@homehelp.dev`, `demo.pending@homehelp.dev` (awaiting review), and `demo.admin@homehelp.dev`. Only for local development.
 
 ### Database migrations
 
@@ -107,10 +149,27 @@ Every error, including 401 and 403, is returned as a [problem detail](https://ww
 | `invalid-credentials` / `invalid-refresh-token` | 401 | Login or refresh failed |
 | `forbidden` | 403 | Logged in, but the role isn't allowed |
 | `*-not-found` (e.g. `address-not-found`) | 404 | Doesn't exist, or belongs to someone else |
-| `email-already-registered`, `address-limit-reached` | 409 | Business rule conflicts |
+| `invalid-date`, `invalid-time-zone`, `invalid-price-range`, `same-time` | 400 | A parameter is outside what's allowed |
+| `unknown-services`, `invalid-availability` | 400 | Provider skills or hours break a rule; see `unknownSlugs` / `problems` |
+| `email-already-registered`, `address-limit-reached`, `already-reviewed` | 409 | Something already exists or a limit is reached |
+| `onboarding-conflict`, `profile-incomplete` | 409 | Provider onboarding step not allowed now; see `currentStatus` / `missing` |
+| `slot-unavailable` | 409 | The chosen time was taken; refresh the slots |
+| `invalid-booking-transition`, `booking-already-started`, `too-early-to-start`, `too-late-to-reschedule`, `reschedule-limit-reached`, `booking-not-completed` | 409 | A booking rule; see the Bookings section |
 | `concurrent-update` | 409 | Someone else changed the item at the same time; reload and retry |
 | `data-conflict` | 409 | A database constraint rejected the change |
 | `internal-error` | 500 | Unexpected; includes an `errorId` that is also in the server log |
+
+### Access rules
+
+| Path | Who |
+|---|---|
+| `/api/auth/register`, `/api/auth/login`, `/api/auth/refresh`, `/api/auth/logout`, `GET /api/catalog/**`, `/actuator/health`, `/actuator/info`, Swagger UI | Anyone |
+| `/api/admin/**` | `ADMIN` only |
+| `/api/provider/**` (singular) | `PROVIDER` only |
+| Everything else | Any logged-in user |
+
+Without a token you get `401`; with a token but the wrong role, `403`.
+Access tokens last 15 minutes and refresh tokens 14 days (see [ADR 0003](docs/adr/0003-jwt-access-and-rotating-refresh-tokens.md)).
 
 ### Register
 
@@ -288,28 +347,6 @@ Weekly working hours, in the provider's time zone. Providers only.
 
 Rules: times are `HH:mm` on quarter hours; each window ends after it starts on the same day (no overnight windows); windows on the same day can touch but not overlap; up to 4 per day; `timeZone` is an IANA id. A rule break returns `400 invalid-availability` with a `problems` list naming every issue, and the existing week is left unchanged.
 
-### Access rules
-
-| Path | Who |
-|---|---|
-| `/api/auth/register`, `/api/auth/login`, `/api/auth/refresh`, `/api/auth/logout`, `GET /api/catalog/**`, `/actuator/health`, `/actuator/info`, Swagger UI | Anyone |
-| `/api/admin/**` | `ADMIN` only |
-| `/api/provider/**` | `PROVIDER` only |
-| Everything else | Any logged-in user |
-
-Without a token you get `401`; with a token but the wrong role, `403`.
-Access tokens last 15 minutes and refresh tokens 14 days (see [ADR 0003](docs/adr/0003-jwt-access-and-rotating-refresh-tokens.md)).
-
-### Configuration
-
-| Variable | Default | Notes |
-|---|---|---|
-| `JWT_SECRET` | a development-only value | **Set this outside local development.** At least 32 bytes, e.g. `openssl rand -base64 48`. |
-| `JWT_ACCESS_TOKEN_TTL` | `15m` | |
-| `JWT_REFRESH_TOKEN_TTL` | `14d` | |
-| `HOMEHELP_ADMIN_EMAIL` / `HOMEHELP_ADMIN_PASSWORD` | unset | Creates the first admin at startup (see above) |
-| `SLOT_HOLD_TTL` | `10m` | How long a slot hold lasts |
-
 ### Provider onboarding and approval
 
 A provider fills in skills, service area, and availability, then submits for review. Only `APPROVED` providers will receive jobs.
@@ -366,6 +403,7 @@ While a customer finishes booking, their chosen slot is held for them for **10 m
 | `DELETE /api/slot-holds/{id}` | `204`. Frees the time straight away. |
 
 - `start` must be a value returned by `GET /api/slots`.
+- The **nearest** free provider to the address is reserved (ties broken by id).
 - Each customer has one hold; holding another slot replaces it (even if the times overlap).
 - Two customers can never hold the same provider at the same time: the claim runs as one atomic Redis script.
 - The provider isn't revealed until the booking is confirmed.
@@ -387,30 +425,75 @@ CONFIRMED ──provider starts──► IN_PROGRESS ──provider completes─
 | `GET /api/bookings?status=` | Customer | My bookings, soonest first |
 | `GET /api/bookings/{id}` | Customer, provider, or admin | One booking with its full `history` (others get `404`) |
 | `POST /api/bookings/{id}/cancel` | Customer | Optional `{"reason"}` |
-| `POST /api/bookings/{id}/reschedule` | Customer | `{"start": "…"}` (a time from `GET /api/slots`) |
+| `GET /api/bookings/{id}/slots?date=` | Customer | Times this booking could move to (its own time counts as free) |
+| `POST /api/bookings/{id}/reschedule` | Customer | `{"start": "…"}` (a time from `GET /api/bookings/{id}/slots`) |
 | `GET /api/provider/bookings?status=` | Provider | My jobs, with the customer's name and phone |
+| `GET /api/provider/earnings` | Provider | Earnings summary (see Payments) |
 | `POST /api/provider/bookings/{id}/start` | Provider | From 30 minutes before the booked time |
 | `POST /api/provider/bookings/{id}/complete` | Provider | Only once started |
 | `POST /api/provider/bookings/{id}/cancel` | Provider | `{"reason"}` required |
+| `GET /api/admin/bookings?status=` | Admin | All bookings, soonest first, with customer and provider |
 | `POST /api/admin/bookings/{id}/cancel` | Admin | `{"reason"}` required; also works for jobs in progress |
 
 **Cancellation and rescheduling rules**
 
-- Customers and providers can cancel a `CONFIRMED` booking until its start time. A customer cancelling within **24 hours** of the start is marked `late` (a fee will apply once payments exist).
+- Customers and providers can cancel a `CONFIRMED` booking until its start time. A customer cancelling within **24 hours** of the start is marked `late` and pays a 25% fee (see Payments).
 - Admins can also cancel a job that is `IN_PROGRESS`.
 - Customers can reschedule a `CONFIRMED` booking until **24 hours** before it starts, at most **twice**. The same provider is kept when they're free at the new time; otherwise another eligible provider takes it.
 - A provider can never have two active bookings that overlap: the database enforces this with an exclusion constraint, whatever code path writes the booking.
 - Rule breaks return `409` with a specific `type`: `invalid-booking-transition`, `booking-already-started`, `too-early-to-start`, `too-late-to-reschedule`, `reschedule-limit-reached`.
 
-### First admin account
+### Payments (simulated)
 
-Admins can't self-register. To create the first one, set both variables when starting the API:
+There is no payment gateway: payments are simulated so the full money flow can be shown in the UI. Every booking has a `payment` section:
 
-```bash
-HOMEHELP_ADMIN_EMAIL=admin@example.com HOMEHELP_ADMIN_PASSWORD='choose-a-long-password' ./mvnw spring-boot:run
+```json
+"payment": { "status": "PARTIALLY_REFUNDED", "amount": 75.00, "refundedAmount": 56.25,
+             "currency": "GBP", "reference": "sim_9f2c…", "paidAt": "…", "refundedAt": "…" }
 ```
 
-It is created only if no account with that email exists, and an existing account is never changed. The password must be at least 12 characters. After the first start the variables can be removed.
+| What happens | Payment |
+|---|---|
+| Booking created | `PAID` in full |
+| Customer cancels more than 24 hours ahead | `REFUNDED` in full |
+| Customer cancels within 24 hours | `PARTIALLY_REFUNDED`: a **25%** late fee is kept, the rest refunded |
+| Provider or admin cancels | `REFUNDED` in full |
+
+`GET /api/provider/earnings` (providers) sums up a provider's money: completed jobs plus late-cancellation fees (`earnedAmount`), minus **20%** platform commission (`netEarnings`), and paid jobs that aren't done yet (`upcomingAmount`).
+
+### Reviews
+
+| Endpoint | Who | Result |
+|---|---|---|
+| `POST /api/bookings/{id}/review` | The booking's customer | `{"rating": 5, "comment": "…"}` (rating 1-5, comment optional) → `201`. Only for `COMPLETED` bookings (`409 booking-not-completed`), once per booking (`409 already-reviewed`). |
+| `GET /api/bookings/{id}/review` | Customer, provider, or admin | The review, or `404 review-not-found` |
+| `GET /api/providers/{id}/reviews` | Anyone logged in | `averageRating` (one decimal, `null` until the first review), `reviewCount`, and the reviews newest first (customer's first name only) |
+
+The provider gets a `REVIEW_RECEIVED` notification.
+
+### Notifications
+
+In-app messages about bookings and onboarding. The frontend polls them (there's no live stream).
+
+| Endpoint | Result |
+|---|---|
+| `GET /api/notifications?unreadOnly=false` | My notifications, newest first, paginated: `type`, `title`, `body`, `bookingId`, `read`, `createdAt` |
+| `GET /api/notifications/unread-count` | `{"count": 3}`, for a badge |
+| `POST /api/notifications/{id}/read` | `204`; safe to repeat. `404` if it isn't mine. |
+| `POST /api/notifications/read-all` | `{"updated": 3}` |
+
+Everyone involved in a change is notified, except the person who made it:
+
+| Change | Notified | `type` |
+|---|---|---|
+| Booking created | Provider | `BOOKING_CREATED` |
+| Rescheduled | Provider (`BOOKING_RESCHEDULED`); if it moved, the new provider (`BOOKING_CREATED`) and the old one (`BOOKING_REASSIGNED`) | |
+| Job started / completed | Customer | `BOOKING_STARTED` / `BOOKING_COMPLETED` |
+| Cancelled | The other side; both if an admin cancelled. Includes the reason. | `BOOKING_CANCELLED` |
+| Provider approved / rejected | Provider (with the reason) | `PROVIDER_APPROVED` / `PROVIDER_REJECTED` |
+| Booking reviewed | Provider | `REVIEW_RECEIVED` |
+
+Times inside the message text are in London time; use `bookingId` with `GET /api/bookings/{id}` for exact times.
 
 ## Project layout
 
@@ -421,7 +504,10 @@ src/main/java/com/uel/homehelp/   application code, one package per feature
   address/                        user addresses
   provider/                       provider profiles
   catalog/                        service categories and services
-  booking/                        slots, holds, bookings, cancellation and rescheduling
+  booking/                        slots, holds, bookings, rescheduling, simulated payments
+  review/                         ratings and reviews
+  notification/                   in-app notifications
+  demo/                           optional demo data for frontend work
   common/                         shared helpers, error handling, OpenAPI config
 src/main/resources/               configuration
 src/main/resources/db/migration/  Flyway SQL migrations
@@ -430,12 +516,14 @@ compose.yaml                      local Postgres, Redis, MailHog
 .github/workflows/ci.yml          CI build and tests
 .github/ISSUE_TEMPLATE/           issue templates (plus PR template in .github/)
 docs/adr/                         architecture decision records
+docs/frontend-api-guide.md        how the frontend should use the API
+docs/postman/                     Postman collections
 ```
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, branch naming, and the migration rules.
-Design decisions are recorded in [docs/adr](docs/adr).
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, branch naming, the migration rules, and how releases are made.
+Design decisions are recorded in [docs/adr](docs/adr), and changes per version in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

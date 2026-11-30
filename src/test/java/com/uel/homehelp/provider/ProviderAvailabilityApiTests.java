@@ -171,6 +171,15 @@ class ProviderAvailabilityApiTests {
 	}
 
 	@Test
+	void rejectsFixedOffsetTimeZones() throws Exception {
+		for (String zone : new String[] { "+01:00", "GMT+1", "UTC+01:00" }) {
+			replace(this.provider, zone, "{\"dayOfWeek\": \"MONDAY\", \"start\": \"09:00\", \"end\": \"17:00\"}")
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.problems[0]", containsString("not a known time zone")));
+		}
+	}
+
+	@Test
 	void rejectsMalformedTimesAndDays() throws Exception {
 		replace(this.provider, "Europe/London", "{\"dayOfWeek\": \"MONDAY\", \"start\": \"9am\", \"end\": \"17:00\"}")
 			.andExpect(status().isBadRequest())

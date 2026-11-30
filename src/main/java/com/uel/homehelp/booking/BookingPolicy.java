@@ -16,6 +16,12 @@ final class BookingPolicy {
 	/** How early a provider may start a job. */
 	static final Duration START_EARLY_WINDOW = Duration.ofMinutes(30);
 
+	/** Share of the price kept when a customer cancels late; the rest is refunded. */
+	static final int LATE_CANCELLATION_FEE_PERCENT = 25;
+
+	/** Share of a provider's earnings kept by the platform. */
+	static final int COMMISSION_PERCENT = 20;
+
 	private BookingPolicy() {
 	}
 

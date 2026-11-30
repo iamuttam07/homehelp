@@ -63,14 +63,14 @@ class AdminBootstrap implements ApplicationRunner {
 		User existing = this.users.findByEmail(normalized).orElse(null);
 		if (existing != null) {
 			if (existing.getRole() != Role.ADMIN) {
-				logger.warn("Admin bootstrap skipped: {} already exists with role {} and is left unchanged.", normalized,
-						existing.getRole());
+				logger.warn("Admin bootstrap skipped: an account with that email already exists with role {} "
+						+ "and is left unchanged.", existing.getRole());
 			}
 			return;
 		}
 		this.users.save(new User(normalized, this.passwordEncoder.encode(this.password), "Administrator", null,
 				Role.ADMIN));
-		logger.info("Created admin account {}.", normalized);
+		logger.info("Created the admin account from HOMEHELP_ADMIN_EMAIL.");
 	}
 
 }

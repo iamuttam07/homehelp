@@ -121,6 +121,27 @@ class BookingApiTests {
 	}
 
 	@Test
+	void theNearestFreeProviderGetsTheJob() throws Exception {
+		LoggedInUser other = BookingFixtures.approvedProvider(this.jdbc, this.testUsers, "lee@example.com");
+		// Put the nearer provider last in id order, so picking by id would get it wrong.
+		UUID first = this.ravi.user().getId();
+		UUID second = other.user().getId();
+		UUID near = (first.compareTo(second) > 0) ? first : second;
+		UUID far = near.equals(first) ? second : first;
+		moveProvider(near, 51.5205, -0.0718); // ~40 m from Asha
+		moveProvider(far, 51.5380, -0.0716); // ~2 km from Asha
+
+		String ashas = this.api.book(this.asha, this.api.holdId(this.asha, this.ashaHome, this.monday, "09:00"))
+			.andReturn().getResponse().getContentAsString();
+		String sams = this.api.book(this.sam, this.api.holdId(this.sam, this.samHome, this.monday, "09:00"))
+			.andReturn().getResponse().getContentAsString();
+
+		assertThat((String) com.jayway.jsonpath.JsonPath.read(ashas, "$.provider.id")).isEqualTo(near.toString());
+		// The nearest one is now busy at 09:00, so Sam gets the next nearest.
+		assertThat((String) com.jayway.jsonpath.JsonPath.read(sams, "$.provider.id")).isEqualTo(far.toString());
+	}
+
+	@Test
 	void aHoldCanOnlyBeUsedByItsOwnerAndOnlyOnce() throws Exception {
 		String holdId = this.api.holdId(this.asha, this.ashaHome, this.monday, "09:00");
 
@@ -209,6 +230,11 @@ class BookingApiTests {
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.errors[0].field").value("holdId"));
 		this.mockMvc.perform(MockMvcRequestBuilders.get("/api/bookings")).andExpect(status().isUnauthorized());
+	}
+
+	private void moveProvider(UUID providerId, double latitude, double longitude) {
+		this.jdbc.update("UPDATE provider_profiles SET base_latitude = ?, base_longitude = ? WHERE user_id = ?",
+				latitude, longitude, providerId);
 	}
 
 }

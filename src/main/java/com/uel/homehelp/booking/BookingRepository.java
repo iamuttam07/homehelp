@@ -38,4 +38,6 @@ interface BookingRepository extends JpaRepository<Booking, UUID> {
 
 	Page<Booking> findByProviderIdAndStatus(UUID providerId, BookingStatus status, Pageable pageable);
 
+	Page<Booking> findByStatus(BookingStatus status, Pageable pageable);
+
 }

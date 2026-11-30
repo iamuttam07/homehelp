@@ -18,6 +18,7 @@ import com.uel.homehelp.booking.BookingDtos.Cancellation;
 import com.uel.homehelp.booking.BookingDtos.HistoryEntry;
 import com.uel.homehelp.booking.BookingDtos.Money;
 import com.uel.homehelp.booking.BookingDtos.Party;
+import com.uel.homehelp.booking.BookingDtos.PaymentSummary;
 import com.uel.homehelp.booking.SlotDtos.ServiceSummary;
 import com.uel.homehelp.common.web.PageResponse;
 import com.uel.homehelp.user.User;
@@ -31,9 +32,12 @@ class BookingViews {
 
 	private final BookingEventRepository events;
 
-	BookingViews(UserRepository users, BookingEventRepository events) {
+	private final PaymentRepository payments;
+
+	BookingViews(UserRepository users, BookingEventRepository events, PaymentRepository payments) {
 		this.users = users;
 		this.events = events;
+		this.payments = payments;
 	}
 
 	BookingResponse detail(Booking booking, ZoneId zone) {
@@ -42,12 +46,19 @@ class BookingViews {
 			.map((e) -> new HistoryEntry(e.getType(), e.getFromStatus(), e.getToStatus(), e.getActorRole(),
 					e.getDetails(), e.getOccurredAt()))
 			.toList();
-		return response(booking, zone, usersFor(List.of(booking)), history);
+		Map<UUID, Payment> payment = this.payments.findByBookingId(booking.getId())
+			.map((p) -> Map.of(booking.getId(), p))
+			.orElse(Map.of());
+		return response(booking, zone, usersFor(List.of(booking)), payment, history);
 	}
 
 	PageResponse<BookingResponse> page(Page<Booking> page, ZoneId zone) {
 		Map<UUID, User> people = usersFor(page.getContent());
-		return PageResponse.from(page, (b) -> response(b, zone, people, null));
+		Map<UUID, Payment> payments = this.payments
+			.findByBookingIdIn(page.getContent().stream().map(Booking::getId).toList())
+			.stream()
+			.collect(Collectors.toMap(Payment::getBookingId, Function.identity()));
+		return PageResponse.from(page, (b) -> response(b, zone, people, payments, null));
 	}
 
 	private Map<UUID, User> usersFor(List<Booking> bookings) {
@@ -60,7 +71,10 @@ class BookingViews {
 	}
 
 	private static BookingResponse response(Booking b, ZoneId zone, Map<UUID, User> people,
-			List<HistoryEntry> history) {
+			Map<UUID, Payment> payments, List<HistoryEntry> history) {
+		Payment p = payments.get(b.getId());
+		PaymentSummary payment = (p != null) ? new PaymentSummary(p.getStatus(), p.getAmount(), p.getRefundedAmount(),
+				p.getCurrency(), p.getReference(), p.getPaidAt(), p.getRefundedAt()) : null;
 		User customer = people.get(b.getCustomerId());
 		User provider = people.get(b.getProviderId());
 		Cancellation cancellation = (b.getCancelledAt() != null) ? new Cancellation(b.getCancelledAt(),
@@ -75,7 +89,7 @@ class BookingViews {
 				new Party(b.getCustomerId(), (customer != null) ? customer.getFullName() : null,
 						(customer != null) ? customer.getPhone() : null),
 				new Party(b.getProviderId(), (provider != null) ? provider.getFullName() : null, null), b.getNotes(),
-				b.getRescheduleCount(), cancellation, b.getCreatedAt(), history);
+				b.getRescheduleCount(), cancellation, payment, b.getCreatedAt(), history);
 	}
 
 }
